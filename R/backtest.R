@@ -62,6 +62,7 @@ run_walk_forward_mvo <- function(R, est_window = 24, min_w, max_w, lambda = 1) {
     holding_period_end = as.Date(character()),
     n_estimation_obs = integer(),
     solver_status = character(),
+    jitter_applied = numeric(),
     stringsAsFactors = FALSE
   )
 
@@ -84,7 +85,8 @@ run_walk_forward_mvo <- function(R, est_window = 24, min_w, max_w, lambda = 1) {
       holding_period_start = dates[i],
       holding_period_end = dates[i + 1],
       n_estimation_obs = length(est_rows),
-      solver_status = fit$status
+      solver_status = fit$status,
+      jitter_applied = fit$jitter_applied
     )
   }
 

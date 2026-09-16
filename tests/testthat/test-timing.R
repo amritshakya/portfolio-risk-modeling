@@ -46,11 +46,13 @@ test_that("Test 1: changing a FUTURE return leaves earlier weights unchanged", {
 })
 
 test_that("Test 2: a weight estimated through month t is applied ONLY to month t+1's return", {
-  # Two assets, four months. Asset A always +50%, asset B always -50%.
-  # Start with a target weight vector of 100% A at month-1's signal, and a
-  # second target weight of 100% B established at month-3's signal.
+  # Two assets, four months, with a DISTINCT return every month for every
+  # asset (adversarial-review strengthening: with identical returns across
+  # months, a same-period-vs-next-period bug can produce the numerically
+  # "correct" value by coincidence and only be caught by a date-label
+  # check. Distinct values make the correct row unambiguous on its own.)
   dates <- as.Date(c("2020-01-31", "2020-02-29", "2020-03-31", "2020-04-30"))
-  R <- xts::xts(cbind(A = c(0.5, 0.5, 0.5, 0.5), B = c(-0.5, -0.5, -0.5, -0.5)),
+  R <- xts::xts(cbind(A = c(0.10, 0.20, 0.30, 0.40), B = c(-0.05, -0.15, -0.25, -0.35)),
                 order.by = dates)
 
   target_weights <- xts::xts(
@@ -60,20 +62,51 @@ test_that("Test 2: a weight estimated through month t is applied ONLY to month t
 
   series <- compute_portfolio_series(R, target_weights, cost_rate = 0)
 
-  # Row 1 of target_weights (100% A, dated Jan) must be applied to the
-  # return dated Feb (the row immediately AFTER Jan in R) -- i.e. +50%,
-  # NOT to Jan's own return.
-  expect_equal(as.numeric(series$gross_return[1]), 0.5)
+  # Row 1 of target_weights (100% A, dated Jan) must earn FEBRUARY's return
+  # (A = 0.20) -- the row immediately AFTER Jan in R -- never January's own
+  # return (A = 0.10).
+  expect_equal(as.numeric(series$gross_return[1]), 0.20, tolerance = 1e-12)
   expect_equal(as.character(series$dates[1]), "2020-02-29")
+  expect_false(isTRUE(all.equal(as.numeric(series$gross_return[1]), 0.10)))
 
-  # Row 2 of target_weights (100% B, dated Mar) must be applied to Apr's
-  # return (-50%), not to Mar's own return.
-  expect_equal(as.numeric(series$gross_return[2]), -0.5)
+  # Row 2 of target_weights (100% B, dated Mar) must earn APRIL's return
+  # (B = -0.35), never March's own return (B = -0.25).
+  expect_equal(as.numeric(series$gross_return[2]), -0.35, tolerance = 1e-12)
   expect_equal(as.character(series$dates[2]), "2020-04-30")
+  expect_false(isTRUE(all.equal(as.numeric(series$gross_return[2]), -0.25)))
+})
 
-  # January's and March's OWN returns must never appear as gross_return
-  # values anywhere in the series (they were used only to estimate/hold
-  # into the weight, never to pay it off).
-  expect_false(any(abs(as.numeric(series$gross_return) - 0.5) < 1e-12 &
-                    as.character(series$dates) == "2020-01-31"))
+test_that("Boundary leakage test: mutating R[i+1] never changes the weight computed at signal i", {
+  # The most surgical possible anti-look-ahead check: for a given signal
+  # index i (estimation window ends at i), mutate ONLY the very next row
+  # R[i+1] -- the exact return that weight_i is about to be scored on, and
+  # therefore the single most dangerous possible off-by-one leak -- and
+  # confirm weight_i is completely unaffected. Checked at the first, a
+  # middle, and the last signal date, not just an early one, since a
+  # leakage bug could plausibly only manifest once the estimation window
+  # is no longer flush with the start of the series.
+  R <- make_synthetic_returns(Tn = 40, N = 3, seed = 99)
+  est_window <- 12
+  min_w <- rep(0, ncol(R))
+  max_w <- rep(1, ncol(R))
+
+  fit_before <- run_walk_forward_mvo(R, est_window = est_window, min_w = min_w, max_w = max_w)
+
+  signal_idx <- seq(est_window, nrow(R) - 1)  # mirrors run_walk_forward_mvo's own indexing
+  boundary_i <- c(signal_idx[1], signal_idx[length(signal_idx) %/% 2], signal_idx[length(signal_idx)])
+
+  for (i in boundary_i) {
+    R_mutated <- R
+    R_mutated[i + 1, 1] <- R_mutated[i + 1, 1] + 100  # an enormous, unmistakable shock
+
+    fit_after <- run_walk_forward_mvo(R_mutated, est_window = est_window, min_w = min_w, max_w = max_w)
+
+    k <- match(i, signal_idx)
+    w_before <- as.numeric(fit_before$target_weights[k, ])
+    w_after <- as.numeric(fit_after$target_weights[k, ])
+
+    expect_equal(w_before, w_after,
+                 info = paste0("Leakage detected: weight at signal index ", i,
+                               " changed when R[", i + 1, "] was mutated"))
+  }
 })

@@ -37,7 +37,7 @@ external benchmarks (SPY, ACWI, AOR). Full detail in
 
 | Portfolio | CAGR | Ann. Vol | Sharpe | Max DD (monthly) |
 |---|---:|---:|---:|---:|
-| Constrained MVO — gross | 19.1% | 19.6% | 0.77 | −15.8% |
+| Constrained MVO — gross | 19.1% | 19.6% | 0.77 | −16.7% |
 | Naive 1/N — gross | 19.6% | 21.1% | 0.75 | −25.7% |
 | No-rebalance baseline | 17.2% | 24.1% | 0.60 | −39.0% |
 | SPY | 13.6% | 16.5% | 0.59 | −23.9% |
@@ -57,11 +57,14 @@ method is generally superior (see "Research context" in
 ## Concentration finding
 
 Across the 95 rebalances, mean effective number of holdings
-(`N_eff = 1/Σw_i²`) is 1.73 (median 1.54) out of 5 assets. JPM, XOM, and GLD
+(`N_eff = 1/Σw_i²`, an inverse-Herfindahl measure of allocation breadth /
+concentration) is 1.73 (median 1.54) out of 5 assets. JPM, XOM, and GLD
 each independently hit an 80% corner-solution weight at different points in
-the sample, and BTC's target weight is pinned at exactly 5% in 100% of
-rebalances by construction of its box constraint (floor = ceiling = 5%), not
-as an optimized outcome. (Source: `outputs/rebuilt/tables/concentration-summary.csv`,
+the sample — corner solutions that demonstrate concentration and
+constraint interaction rather than proving estimation error on their own —
+and BTC's target weight is pinned at exactly 5% in 100% of rebalances by
+construction of its box constraint (floor = ceiling = 5%), not as an
+optimized outcome. (Source: `outputs/rebuilt/tables/concentration-summary.csv`,
 `constraint-binding.csv`.)
 
 ## Turnover / cost finding
@@ -77,16 +80,20 @@ compress but do not reverse either portfolio's ranking. (Source:
 
 Starting from the same initial allocation as the constrained MVO strategy
 but never trading again, realized volatility rises from 19.6% to 24.1% and
-max drawdown worsens from −15.8% to −39.0% over the identical 95 periods —
-isolating, at a controlled scale, the drift mechanism behind the original
-project's BTC allocation running from 5% to ~68.5% of the book. (Source:
+max drawdown worsens from −16.7% to −39.0% over the identical 95 periods.
+This contrasts two policies — rebalance vs. never rebalance, starting from
+the same allocation — rather than isolating one causal mechanism, and is
+consistent with the drift dynamic behind the original project's BTC
+allocation running from 5% to ~68.5% of the book. (Source:
 `outputs/rebuilt/tables/performance-summary.csv`.)
 
 ## Limitations
 
 Monthly-sampled drawdown/VaR/ES only (no daily NAV); a genuinely small
-24-month covariance estimation window that produces measured instability
-rather than being corrected with shrinkage; a risk-aversion coefficient
+24-month covariance estimation window over which the project observes
+concentrated, corner-heavy allocation behavior (not a formal instability
+diagnostic) rather than correcting for it with shrinkage; a risk-aversion
+coefficient
 (λ=1) inherited from the original project's undocumented package default
 rather than calibrated; no dependency version pinning; a single universe,
 sample, and estimation window. Full detail in `docs/rebuilt-methodology.md`.
@@ -94,12 +101,15 @@ sample, and estimation window. Full detail in `docs/rebuilt-methodology.md`.
 ## What the evidence does and does not establish
 
 **Does establish:** that this specific project's original headline numbers
-were a methodology artifact; that a correctly-timed walk-forward version of
-the same idea produces a materially different (and much less extreme)
+reflected multiple compounding methodology issues (in-sample optimization,
+unrebalanced drift, and a risk-free-rate unit error, among others — see
+`docs/methodology-audit.md`); that a point-in-time,
+walk-forward version of the same idea, incorporating several methodology
+changes together, produces a materially different (and much less extreme)
 result; that an unrebalanced allocation drifts into risk its stated
-constraints were meant to prevent; that this five-asset optimizer is
-effectively concentrated in fewer than two independent bets most of the
-time.
+constraints were meant to prevent; that this five-asset optimizer's
+inverse-Herfindahl allocation breadth is below two effective holdings most
+of the time, indicating meaningful concentration.
 
 **Does not establish:** that constrained mean-variance optimization
 outperforms naive diversification in general; that this or any allocation

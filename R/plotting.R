@@ -2,6 +2,14 @@
 #
 # Minimal, functional figures only (per Stage 1 scope lock: no time spent
 # on visual polish). Uses ggplot2, already a project dependency.
+#
+# NOTE: plot_drawdowns() below calls drawdown_series(), defined in
+# R/metrics.R. That function is the single source of truth for the
+# drawdown convention (wealth path starts at 1 before the first return),
+# so the drawdown chart and the max_drawdown() metric can never disagree.
+# The caller (scripts/run_stage1.R, or a test helper) is responsible for
+# sourcing R/metrics.R before this file, for the same reason R/backtest.R
+# does not self-source R/optimizer.R.
 
 suppressMessages({
   library(ggplot2)
@@ -31,15 +39,32 @@ plot_equity_curves <- function(return_list, path, title = "Equity Curves (Growth
 }
 
 #' Drawdown chart for the same named list of return series.
+#'
+#' Bug fixed here (Codex re-review): drawdown_series() -- like every other
+#' metric in R/metrics.R -- drops NA observations internally (na.omit()),
+#' which can make its output SHORTER than the `common_dates` vector it was
+#' previously zipped back together with, silently misaligning dates and
+#' drawdown values (or erroring, depending on recycling). Fix: drop NA
+#' returns and their corresponding dates TOGETHER, per series, before
+#' calling drawdown_series(), so its internal na.omit() is always a no-op
+#' and its output length always matches the (possibly series-specific)
+#' date vector it's paired with. This preserves the same
+#' omit-NA-observations convention used everywhere else in R/metrics.R,
+#' just applied consistently to dates as well as values.
+#'
+#' Returns (invisibly) a list with the written `path` and the underlying
+#' plot `data` (date/series/drawdown), so the exact convention used to
+#' produce the chart can be inspected and tested directly.
 plot_drawdowns <- function(return_list, path, title = "Drawdowns (Monthly-Sampled)") {
   common_dates <- Reduce(intersect, lapply(return_list, index))
   common_dates <- as.Date(common_dates)
 
   df_list <- lapply(names(return_list), function(nm) {
     r <- as.numeric(return_list[[nm]][common_dates])
-    wealth <- cumprod(1 + r)
-    dd <- wealth / cummax(wealth) - 1
-    data.frame(date = common_dates, series = nm, drawdown = dd)
+    keep <- !is.na(r)                # drop NA returns and their dates TOGETHER
+    dates_i <- common_dates[keep]
+    dd <- drawdown_series(r[keep])   # r[keep] has no NAs left, so length(dd) == length(dates_i) always
+    data.frame(date = dates_i, series = nm, drawdown = dd)
   })
   df <- do.call(rbind, df_list)
 
@@ -49,7 +74,7 @@ plot_drawdowns <- function(return_list, path, title = "Drawdowns (Monthly-Sample
     theme_minimal()
 
   ggsave(path, p, width = 9, height = 5, dpi = 150)
-  invisible(path)
+  invisible(list(path = path, data = df))
 }
 
 #' Stacked-area chart of target (or realized) weights through time.

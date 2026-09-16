@@ -57,7 +57,10 @@ its signal date, and applied only to the return realized in the
 **following** month — never to the return used to estimate it. This timing
 is implemented explicitly (not left to any package's implicit behavior) and
 verified by dedicated tests, including a future-data-invariance test that
-mutates a future return and confirms all earlier weights are unaffected.
+mutates a future return and confirms a sample of earlier signal dates'
+weights are unaffected, and a boundary leakage test that mutates the exact
+next-period return at the first, middle, and last rebalance and confirms
+only that specific weight is unaffected (`tests/testthat/test-timing.R`).
 Full detail — data sourcing/caching, the objective-function diagnosis, the
 exact timing convention, constraint enforcement, turnover and
 transaction-cost definitions — is in `docs/rebuilt-methodology.md`.
@@ -70,8 +73,8 @@ consistent monthly rate. Source: `outputs/rebuilt/tables/performance-summary.csv
 
 | Portfolio | CAGR | Ann. Vol | Sharpe | Max DD (monthly) |
 |---|---:|---:|---:|---:|
-| Constrained MVO — gross | 19.1% | 19.6% | 0.77 | −15.8% |
-| Constrained MVO — net, 10bps | 18.9% | 19.6% | 0.76 | −15.8% |
+| Constrained MVO — gross | 19.1% | 19.6% | 0.77 | −16.7% |
+| Constrained MVO — net, 10bps | 18.9% | 19.6% | 0.76 | −16.8% |
 | Naive 1/N — gross | 19.6% | 21.1% | 0.75 | −25.7% |
 | Naive 1/N — net, 10bps | 19.5% | 21.1% | 0.75 | −25.8% |
 | No-rebalance baseline (buy-and-hold) | 17.2% | 24.1% | 0.60 | −39.0% |
@@ -86,9 +89,9 @@ naive 1/N, with MVO's maximum one-way monthly turnover reaching 42%
 ## MVO vs. 1/N interpretation
 
 In this sample, naive 1/N produced a slightly higher CAGR than constrained
-MVO (19.6% vs. 19.1%), while MVO had a smaller maximum drawdown (-15.8% vs.
+MVO (19.6% vs. 19.1%), while MVO had a smaller maximum drawdown (-16.7% vs.
 -25.7%), a marginally higher Sharpe ratio (0.77 vs. 0.75), and a higher
-Calmar ratio (1.21 vs. 0.76). Neither approach dominated across all metrics.
+Calmar ratio (1.14 vs. 0.76). Neither approach dominated across all metrics.
 This is one five-asset universe, one ~8-year sample, one estimation
 specification — see "Research context" below for why this cannot be
 generalized.
@@ -97,23 +100,27 @@ generalized.
 
 Across the 95 rebalances (`outputs/rebuilt/tables/concentration-summary.csv`,
 `constraint-binding.csv`): mean effective number of holdings
-(`N_eff = 1/Σw_i²`) is **1.73** (median 1.54) out of 5 assets — the
-"five-asset" portfolio behaves, on average, like it holds fewer than two
-independent bets. EEM sits at its 5% floor in 97.9% of rebalances, XOM in
-71.6%, GLD in 67.4%, JPM in 36.8%. JPM, XOM, and GLD each independently hit
-the exact 80% corner solution (the maximum possible once the other four sit
-at their floors) at different points in the sample, evidence of estimation
-instability in a 24-observation covariance window. **BTC is at both its
-floor and ceiling in 100% of rebalances** — its 5% allocation is a hardwired
-constant in this specification, not an optimized outcome.
+(`N_eff = 1/Σw_i²`, an inverse-Herfindahl measure of allocation breadth /
+concentration) is **1.73** (median 1.54) out of 5 assets — the "five-asset"
+portfolio's allocation breadth is, on average, below two effective
+holdings. EEM sits at its 5% floor in 97.9% of rebalances, XOM in 71.6%,
+GLD in 67.4%, JPM in 36.8%. JPM, XOM, and GLD each independently hit the
+exact 80% corner solution (the maximum possible once the other four sit at
+their floors) at different points in the sample; these corner solutions
+demonstrate concentration and constraint interaction in a 24-observation
+covariance window. **BTC is at both its floor and ceiling in 100% of
+rebalances** — its 5% allocation is a hardwired constant in this
+specification, not an optimized outcome.
 
 ## No-rebalance drift finding
 
 Starting from the identical initial target allocation as the constrained
 MVO strategy but never trading again, the buy-and-hold portfolio's realized
 risk degrades materially over the same 95 periods: annualized volatility
-24.1% vs. 19.6%, and max drawdown −39.0% vs. −15.8%
-(`outputs/rebuilt/tables/performance-summary.csv`). This shows how an
+24.1% vs. 19.6%, and max drawdown −39.0% vs. −16.7%
+(`outputs/rebuilt/tables/performance-summary.csv`). This contrasts two
+policies — rebalance vs. never rebalance, starting from the same
+allocation — rather than isolating one causal mechanism, and shows how an
 unrebalanced portfolio can drift far from its original constraints.
 
 ## Repository structure

@@ -33,3 +33,51 @@ test_that("Test 5: max drawdown matches a hand-built example", {
   expected_mdd <- 0.99 / 1.10 - 1
   expect_equal(max_drawdown(R), expected_mdd, tolerance = 1e-10)
 })
+
+# --- Regression tests: drawdown must count a loss in the FIRST period as a
+# drawdown against a starting wealth of 1, not just against itself.
+# (Adversarial review finding: c(-0.10, 0.05) previously returned a max
+# drawdown of 0 instead of -10%, because running_peak was seeded from
+# cumprod(1+R)[1] -- i.e. from wealth AFTER the first loss -- rather than
+# from the true starting wealth of 1.)
+
+test_that("Test 5 (drawdown bug fix): a loss in the very first period is captured", {
+  R <- c(-0.10, 0.05)
+  expect_equal(max_drawdown(R), -0.10, tolerance = 1e-10)
+
+  # Guard directly against the specific old bug: peak seeded from wealth[1]
+  # (i.e. cummax(cumprod(1+R)) with NO floor at 1) would wrongly give 0.
+  buggy_mdd <- min(cumprod(1 + R) / cummax(cumprod(1 + R)) - 1)
+  expect_false(isTRUE(all.equal(max_drawdown(R), buggy_mdd)))
+})
+
+test_that("Test 5 (drawdown bug fix): a positive first return followed by a decline", {
+  # Wealth: 1 -> 1.10 -> 0.88. Peak is 1.10 (reached AFTER period 1, not the
+  # initial 1), trough is 0.88 -> drawdown = 0.88/1.10 - 1 = -20%.
+  R <- c(0.10, -0.20)
+  expect_equal(max_drawdown(R), 0.88 / 1.10 - 1, tolerance = 1e-10)
+  expect_equal(max_drawdown(R), -0.20, tolerance = 1e-10)
+})
+
+test_that("Test 5 (drawdown bug fix): monotonic positive returns give exactly 0% drawdown", {
+  R <- c(0.01, 0.02, 0.03, 0.005, 0.04)
+  expect_equal(max_drawdown(R), 0, tolerance = 1e-12)
+})
+
+test_that("Test 5 (drawdown bug fix): metric and chart share one drawdown convention", {
+  # R/plotting.R::plot_drawdowns() calls drawdown_series() directly, and
+  # max_drawdown() is just min(drawdown_series()) -- assert that
+  # relationship explicitly so the metric and the chart can never silently
+  # diverge again.
+  for (R in list(c(-0.10, 0.05), c(0.10, -0.20), c(0.01, 0.02, 0.03),
+                  c(-0.05, -0.05, 0.20, -0.30, 0.10))) {
+    expect_equal(max_drawdown(R), min(drawdown_series(R)), tolerance = 1e-12)
+  }
+
+  # The drawdown series itself must start from an implicit wealth of 1:
+  # its first element reflects R[1] against that starting wealth, exactly
+  # like max_drawdown() on a one-period series.
+  R <- c(-0.10, 0.05)
+  dd <- drawdown_series(R)
+  expect_equal(dd[1], -0.10, tolerance = 1e-10)
+})

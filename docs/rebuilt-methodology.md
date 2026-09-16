@@ -63,14 +63,32 @@ calendar with equities' 5-day calendar *before* resampling silently
 reconciles both down to the last row with **no missing values across any
 column** — i.e., BTC's true month-end price would be discarded whenever a
 month ends on a weekend. Doing the monthly collapse per-asset first removes
-that failure mode entirely.
+that specific row-completion failure mode. It does not eliminate timing
+concerns generally: the current implementation is point-in-time at the
+monthly-row level, but it still uses an idealized monthly valuation
+convention with asynchronous BTC/equity closes — each asset's month-end
+observation is its own last available trading print, and BTC (a
+continuously-traded, 7-day market) and the equities (a 5-day market) are
+not necessarily priced as of the same calendar day or time.
 
-No forward-filling is applied anywhere. If an asset lacks an observation in
-a given calendar month, that month is `NA` for that column and the entire
-row is dropped by `na.omit()` at the return-matrix stage (2 months were
-dropped for the asset universe, 1 for the benchmark universe, out of 119
-calendar months in the frozen window — see console output of
-`scripts/run_stage1.R`).
+No forward-filling is applied anywhere. Each asset's monthly PRICE series
+has 120 observations over the frozen window (Jan 2016 – Dec 2025); a return
+requires two consecutive prices, so `Return.calculate()` structurally
+produces only 119 return observations even with perfectly complete data --
+the first calendar month of the window has no prior price to compute a
+return from. This structural 120-prices-to-119-returns step accounts for
+the single row dropped from the benchmark universe (SPY/ACWI/AOR, all on
+the same 5-day trading calendar). The asset universe drops one additional
+row for a different, calendar-specific reason: BTC-USD's continuous 7-day
+market yields one extra trailing monthly price observation (dated 2026-01,
+from a one-day-past-year-end download buffer) that the other four assets
+do not have; after merging, that leaves JPM/XOM/EEM/GLD with a missing
+(`NA`) price for that one calendar month, which `na.omit()` then drops.
+Both universes retain the same 119-month window, Feb 2016 through Dec
+2025. This is not evidence of an internal gap: `R/guards.R::assert_contiguous_monthly()`
+verifies (and the pipeline fails loudly if it is ever untrue) that the
+retained 119-month sample has zero missing calendar months, for both the
+asset and benchmark return matrices.
 
 **Limitation, explicitly deferred:** all metrics in Stage 1 (drawdown
 included) are computed on **monthly-sampled** returns. This will understate
@@ -97,15 +115,24 @@ At signal index `i` (using monthly return matrix `R`, row `i` dated
    weight was set.
 
 A newly estimated weight never receives the return used to estimate it. This
-is verified by two dedicated tests:
+is verified by three dedicated tests:
 
 - **Future-data invariance** (`test-timing.R`): mutating a return far in the
-  future leaves every earlier signal date's target weight bit-for-bit
-  unchanged; a later signal date whose estimation window *does* include the
-  mutated row is confirmed to actually change (so the test is not vacuous).
+  future leaves a sample of earlier signal dates' target weights (the
+  earliest five in the test's synthetic series) bit-for-bit unchanged; a
+  later signal date whose estimation window *does* include the mutated row
+  is confirmed to actually change (so the test is not vacuous).
 - **Holding-period timing** (`test-timing.R`): a hand-built two-asset,
-  four-month example confirms a weight set at month `t` earns month `t+1`'s
+  four-month example, with a distinct return every month so a same-period-
+  vs-next-period bug cannot produce a numerically "correct" value by
+  coincidence, confirms a weight set at month `t` earns month `t+1`'s
   return and never month `t`'s own return.
+- **Boundary leakage test** (`test-timing.R`): mutates *only* the exact
+  next-period return `R[i+1]` immediately after a given signal date `i`'s
+  estimation window — the single most dangerous possible off-by-one leak —
+  and confirms signal `i`'s own target weight is unaffected, checked at the
+  first, a middle, and the last rebalance in the walk-forward sequence (not
+  just an early one).
 
 The full audit trail is written to `outputs/rebuilt/tables/rebalance-audit.csv`
 with columns `estimation_start, estimation_end, signal_date, rebalance_date,
@@ -187,9 +214,11 @@ window (`outputs/rebuilt/tables/rebalance-audit.csv`'s 95 holding periods,
   apples-to-apples comparison.
 - **C. No-rebalance baseline** — buy-and-hold starting from A's *first*
   target weight vector, never rebalanced again. Its purpose is narrow and
-  specific: isolate and quantify the drift mechanism that caused the
-  original project's failure (methodology-audit finding #2/#3). Its realized
-  weights are tracked and charted (`outputs/rebuilt/figures/realized-no-rebalance-weights.png`);
+  specific: contrast a rebalanced vs. never-rebalanced policy starting from
+  the same allocation, rather than isolating a single causal mechanism, to
+  illustrate the kind of drift that contributed to the original project's
+  failure (methodology-audit finding #2/#3). Its realized weights are
+  tracked and charted (`outputs/rebuilt/figures/realized-no-rebalance-weights.png`);
   it is **not** described anywhere as an investable constrained strategy once
   its weights drift outside the original box constraints.
 - **D. External benchmarks** — SPY, ACWI, AOR, aligned to the same 95
@@ -316,10 +345,11 @@ our result as an instance of a documented, general estimation-error problem
   peak-to-trough risk, especially for the BTC sleeve.
 - 24-month trailing covariance estimation from 5 assets is a genuinely
   small-sample problem (20 free covariance/mean parameters from 24
-  observations); the resulting instability is measured (see
-  `constraint-binding.csv` and the corner-solution pattern in
-  `outputs/rebuilt/figures/target-weights.png`), not corrected with
-  shrinkage in Stage 1.
+  observations); Stage 1 observes the resulting concentration, allocation
+  sensitivity, and corner-solution behavior (see `constraint-binding.csv`
+  and the corner-solution pattern in
+  `outputs/rebuilt/figures/target-weights.png`) rather than running a
+  formal instability diagnostic or correcting for it with shrinkage.
 - `lambda = 1` is inherited for continuity, not derived from any utility
   calibration.
 - No package/version pinning (no `renv.lock`); Yahoo's adjusted-close

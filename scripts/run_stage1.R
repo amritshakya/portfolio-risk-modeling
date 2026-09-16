@@ -20,6 +20,7 @@ source(file.path("R", "turnover.R"))
 source(file.path("R", "metrics.R"))
 source(file.path("R", "attribution.R"))
 source(file.path("R", "plotting.R"))
+source(file.path("R", "guards.R"))
 
 TABLES_DIR <- file.path("outputs", "rebuilt", "tables")
 FIGURES_DIR <- file.path("outputs", "rebuilt", "figures")
@@ -49,6 +50,13 @@ cat("Asset monthly returns:", nrow(R_assets), "months,",
 cat("Benchmark monthly returns:", nrow(R_bench), "months,",
     format(index(R_bench)[1]), "to", format(index(R_bench)[nrow(R_bench)]), "\n")
 
+# GUARD: the walk-forward engine assumes each row is exactly one calendar
+# month after the previous row. A silently dropped month (e.g. from
+# na.omit() above) would otherwise let a "24-month" window quietly span
+# more than 24 calendar months.
+assert_contiguous_monthly(index(R_assets), "Asset monthly return dates")
+assert_contiguous_monthly(index(R_bench), "Benchmark monthly return dates")
+
 ## 3. WALK-FORWARD CONSTRAINED MVO ------------------------------------------
 cat("\n[3/9] Running walk-forward constrained MVO...\n")
 
@@ -64,11 +72,14 @@ mvo_fit <- run_walk_forward_mvo(R_assets, est_window = EST_WINDOW,
 
 write.csv(mvo_fit$rebalance_audit, file.path(TABLES_DIR, "rebalance-audit.csv"), row.names = FALSE)
 
-if (nrow(mvo_fit$failures) > 0) {
-  cat("WARNING:", nrow(mvo_fit$failures), "rebalance(s) failed to solve. See rebalance-audit.csv.\n")
-} else {
-  cat("All", nrow(mvo_fit$rebalance_audit), "walk-forward rebalances solved successfully.\n")
-}
+# GUARD: every rebalance must have solved successfully -- a partially
+# failed walk-forward must not be allowed to silently flow into the
+# performance/attribution tables below.
+assert_all_rebalances_solved(mvo_fit$rebalance_audit)
+cat("All", nrow(mvo_fit$rebalance_audit), "walk-forward rebalances solved successfully.\n")
+
+# GUARD: no NA/NaN/Inf weight may reach the backtest.
+assert_finite_weights(mvo_fit$target_weights, "constrained MVO target weights")
 
 target_weights_df <- data.frame(date = index(mvo_fit$target_weights), coredata(mvo_fit$target_weights))
 write.csv(target_weights_df, file.path(TABLES_DIR, "target-weights.csv"), row.names = FALSE)
@@ -88,19 +99,32 @@ pretrade_weights_df <- data.frame(date = index(mvo_series$bps0$pretrade_weights)
                                    coredata(mvo_series$bps0$pretrade_weights))
 write.csv(pretrade_weights_df, file.path(TABLES_DIR, "pretrade-weights.csv"), row.names = FALSE)
 
+# GUARD: pre-trade drifted weights and naive-1/N weights must also be finite.
+assert_finite_weights(mvo_series$bps0$pretrade_weights, "constrained MVO pre-trade weights")
+assert_finite_weights(naive_weights, "naive 1/N target weights")
+
 # No-rebalance baseline: buy-and-hold from the FIRST MVO target weight,
 # held (with zero trading) over the exact same sequence of holding periods.
 initial_weights <- as.numeric(mvo_fit$target_weights[1, ])
 names(initial_weights) <- assets
 holding_end_dates <- mvo_series$bps0$dates
+
+# GUARD: holding-period dates must themselves be contiguous monthly
+# observations (this follows from R_assets already being contiguous, but
+# is checked explicitly since it is what the no-rebalance/benchmark
+# alignment below actually depends on).
+assert_contiguous_monthly(holding_end_dates, "Evaluated holding-period end dates")
+
 no_rebal <- no_rebalance_series(R_assets, initial_weights, holding_end_dates)
+assert_finite_weights(no_rebal$realized_weights, "no-rebalance realized (drifted) weights")
 
 ## 5. BENCHMARKS, ALIGNED TO THE SAME EVALUATED WINDOW -----------------------
 cat("\n[5/9] Aligning external benchmarks to the evaluated window...\n")
+
+# GUARD: benchmark dates must exactly match the strategy evaluation
+# dates -- no silent partial-period comparison.
+assert_benchmark_dates_match(R_bench, holding_end_dates)
 bench_aligned <- R_bench[holding_end_dates]
-if (nrow(bench_aligned) != length(holding_end_dates)) {
-  warning("Benchmark series missing some evaluated dates -- check alignment.")
-}
 
 ## 6. PERFORMANCE SUMMARY -----------------------------------------------------
 cat("\n[6/9] Computing performance summary...\n")

@@ -73,17 +73,42 @@ sortino_ratio <- function(R, rf_annual = RF_ANNUAL) {
   (mean(excess) * 12) / dd
 }
 
+#' Drawdown series against a wealth path that BEGINS AT 1 before the first
+#' return -- i.e. the first period's own loss counts against the starting
+#' peak of 1, not against itself.
+#'
+#' Bug fixed here (adversarial review): the previous implementation set
+#' running_peak <- cummax(wealth) directly on cumprod(1+R), whose first
+#' element is already 1+R[1]. When R[1] < 0, that first (already-reduced)
+#' value became its own "peak," so the loss that produced it was never
+#' measured as a drawdown. Concretely, c(-0.10, 0.05) produced a max
+#' drawdown of 0 instead of the correct -10%. Fix: the running peak can
+#' never fall below the starting wealth of 1, so we floor it at 1 --
+#' mathematically identical to prepending a wealth=1 observation before
+#' the first return.
+#'
+#' This is the single source of truth for drawdown: both max_drawdown()
+#' below and R/plotting.R::plot_drawdowns() call this function, so the
+#' metric and the chart can never disagree (docs/rebuilt-methodology.md
+#' documents the remaining monthly-sampling limitation, which this fix
+#' does not address).
+drawdown_series <- function(R) {
+  R <- as.numeric(na.omit(R))
+  if (length(R) == 0) return(numeric(0))
+  wealth <- cumprod(1 + R)
+  running_peak <- pmax(cummax(wealth), 1)
+  wealth / running_peak - 1
+}
+
 #' Maximum drawdown computed from a MONTHLY-SAMPLED wealth index.
 #' Documented limitation: this can understate true peak-to-trough loss
 #' for assets/portfolios with material intra-month drawdowns (see
 #' docs/rebuilt-methodology.md limitations -- daily NAV explicitly
 #' deferred out of Stage 1 scope).
 max_drawdown <- function(R) {
-  R <- as.numeric(na.omit(R))
-  wealth <- cumprod(1 + R)
-  running_peak <- cummax(wealth)
-  drawdown <- wealth / running_peak - 1
-  min(drawdown)
+  dd <- drawdown_series(R)
+  if (length(dd) == 0) return(NA_real_)
+  min(dd)
 }
 
 #' Calmar ratio: CAGR / |max drawdown|.
